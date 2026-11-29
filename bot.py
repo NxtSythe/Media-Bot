@@ -141,18 +141,28 @@ class MediaBot(commands.Bot):
             return True
 
     async def close(self):
-        if getattr(self, "_mediabot_closing", False):
-            return
-        self._mediabot_closing = True
+        # Every caller waits for the SAME shutdown, so it always finishes (save -> disconnect -> close db),
+        # even when asyncio starts cancelling tasks at the end of bot.run().
+        if getattr(self, "_close_future", None) is None:
+            self._close_future = asyncio.ensure_future(self._do_close())
+        await asyncio.shield(self._close_future)
+
+    async def _do_close(self):
         try:
             if getattr(self, "store_ready", False):
                 await asyncio.wait_for(self.save_data(force=True), timeout=45)
         except Exception as e:
             log.error("Final save to GitHub failed: %s", e)
-        await super().close()
+        try:
+            await super().close()
+        except Exception as e:
+            log.error("Discord disconnect failed: %s", e)
         if self.web:
             await self.web.close()
-        await self.db.close()
+        try:
+            await self.db.close()
+        except Exception:
+            pass
 
     # ================================================================ helpers
     @property
@@ -348,7 +358,19 @@ def main():
         print(f"[config.yml] {e}")
         sys.exit(1)
     bot = MediaBot(cfg)
-    bot.run(cfg.token, log_handler=None)
+    code = 0
+    try:
+        bot.run(cfg.token, log_handler=None)
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else 1
+    except BaseException:
+        log.exception("Bot crashed")
+        code = 1
+    finally:
+        logging.shutdown()
+        # Exit right away: a leftover background thread must never keep the process alive
+        # (on GitHub Actions that would block the next run from starting).
+        os._exit(code)
 
 
 if __name__ == "__main__":

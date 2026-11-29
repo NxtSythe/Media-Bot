@@ -45,4 +45,5 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           RUN_SECONDS: "20400"   # 5h 40m
         # If the bot crashes right away (e.g. wrong token), wait 5 minutes so it doesn't restart in a tight loop.
-        run: python bot.py || (echo "Bot stopped with an error - waiting 5 minutes"; sleep 300; exit 1)
+        # `timeout` is a safety net: if the bot ever doesn't stop by itself, it is stopped at 5h 46m.
+        run: timeout -k 60 20760 python bot.py || (echo "Bot stopped with an error - waiting 5 minutes"; sleep 300; exit 1)
